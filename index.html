@@ -8,9 +8,36 @@
 <link rel="icon" href="/star.svg"><link rel="stylesheet" href="/site.css">
 <link rel="preload" href="/barlow_Italic.woff" as="font" type="font/woff" crossorigin>
 <link rel="preload" href="/inter-700Bold.woff" as="font" type="font/woff" crossorigin>
+<style>
+.bar .account-link,.member-actions{display:flex;align-items:center}
+.member-actions{margin-left:auto;gap:16px}
+.account-link{gap:6px;font-weight:700;font-size:14px;min-height:36px;color:#edf3fc}
+.account-link .ico{color:var(--gold)}
+.account-link:hover{color:var(--gold)}
+@media(min-width:1061px){
+ .bar{gap:clamp(16px,calc(4vw - 26px),24px)}
+ #nav{gap:clamp(14px,calc(3vw - 18px),20px)}
+}
+@media(min-width:1061px) and (max-width:1300px), (max-width:655px){
+ #tools .admin{font-size:0;gap:0;justify-content:center;width:28px;height:34px;padding:0}
+ #tools .admin .ico{width:18px}
+ .member-actions{gap:10px}
+}
+@media(max-width:550px){.member-actions{gap:6px}.account-link{font-size:13px}}
+@media(max-width:435px){
+ .account-link span{display:none}
+ .bar .account-link{width:28px;justify-content:center}
+}
+@media(max-width:375px){
+ .bar .wordmark img{width:59px}
+ #tools,.member-actions{gap:4px}
+ .league-switch a{width:42px}
+ .league-switch img{width:35px}
+}
+</style>
 </head>
 <body>
-<header><div class="wrap bar"><a class="wordmark" aria-label="TNC home" href="/"><img width="138" height="44" src="/logo.svg" alt="TNC"></a><nav id="nav" aria-label="Championship"></nav><div id="tools"></div></div></header>
+<header><div class="wrap bar"><a class="wordmark" aria-label="TNC home" href="/"><img width="138" height="44" src="/logo.svg" alt="TNC"></a><nav id="nav" aria-label="Championship"></nav><div class="member-actions"><div id="tools"></div><a class="account-link" href="https://trackmania-national-championship.bluishbud128.chatgpt.site/members?site=national" target="_top" title="ATA account" aria-label="Account"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 21v-1a7.5 5 0 0 1 15 0v1"/></svg><span>Account</span></a></div></div></header>
 <main id="main"><div class="wrap wait">Loading championship…</div></main>
 <footer class="wrap"><a class="foot-logo" href="/"><img src="/star.svg" width="33" height="29" alt="">Trackmania Amateur National Championship</a><div id="footlinks"></div></footer>
 <dialog id="modal" aria-labelledby="dialogtitle"></dialog><div id="notice" role="status" hidden></div>

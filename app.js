@@ -78,14 +78,35 @@ function gameRows(list){
 function matches(){
  return head('Matches',`<a class="text-link" href="${link('maps')}">${ico('map')} Championship map pack</a>`)+[...new Set(current.games.map(g=>g.date))].map(d=>flexHead(month(d))+gameRows(current.games.filter(g=>g.date===d))).join('')
 }
-function gameDetail(g){
+// Submitted pairs belong to one draw. Recorded starts always take priority.
+function startingPair(g,i,lineups){
+ const team=g.teams[i],entry=lineups?.[g.id]?.[i]
+ if(g.result)return g.result.drivers[i]
+ const ids=entry?.starters
+ if(!team||entry?.stale||!Array.isArray(ids)||ids.length!==2||ids[0]===ids[1])return []
+ return ids.every(id=>team.players.some(p=>p.id===id))?ids:[]
+}
+function gameDetail(g,lineups=state.lineups){
  const t=g.teams
- const roster=(c,i)=>c?`<div>${clubLink(c,g.year)}${c.players.filter(p=>!g.result||g.result.drivers[i].includes(p.id)).map(p=>driverLink(p,g.year)).join('')}</div>`:`<div>${slotName(g,i)}<small>${current.games.find(m=>m.stage==='semi'&&m.side===sides[i])?.teams.map(c=>c?.name||'Wildcard winner').join(' or ')||'To be determined'}</small></div>`
+ const roster=(c,i)=>{
+   if(!c){
+     const qualifier=current.games.find(m=>g.stage==='final'?m.stage==='semi'&&m.side===sides[i]:m.stage==='wildcard'&&m.side===g.side)
+     return `<div>${slotName(g,i)}<small>${qualifier?.teams.map(team=>team?.name||'Wildcard winner').join(' or ')||'To be determined'}</small></div>`
+   }
+   const pair=startingPair(g,i,lineups)
+   const drivers=starts=>c.players.filter(p=>pair.includes(p.id)===starts).map(p=>driverLink(p,g.year)).join('')
+   const club=clubLink(c,g.year)
+   if(g.result)return `<div>${club}${drivers(true)}</div>`
+   const pending=t.every(Boolean)?'Awaiting lineup':'Awaiting opponent'
+   return `<div class="match-squad ${c.side}">${club}
+      ${pair.length?'<div class="pair-title">Starting pair</div>'+drivers(true):'<div class="pair-title pending-pair">'+pending+'</div>'}
+      <div class="pair-rest">${pair.length?'Reserves':'Full roster'}</div>${drivers(false)}</div>`
+ }
  const pack=editions[g.year].maps
  return `<div class="eyebrow">${month(g.date)}, ${g.year} · Best of ${g.bestOf}</div><h2 id="dialogtitle">${gameName(g)}</h2>
  <div class="result"><div>${mark(t[0])}${slotName(g,0)}</div><b>${g.points?g.points.join(' – '):'vs'}</b><div>${mark(t[1])}${slotName(g,1)}</div></div>
  ${g.result?tbl(['Map',...t.map(c=>c.name)],g.result.maps.map(m=>`<tr><td><a href="${link('maps/'+pack.indexOf(m.name),g.year)}">${m.name}</a></td>${m.scores.map(v=>`<td class="${v===10?'winner':''}">${v}</td>`).join('')}</tr>`),'map-scores'):`<p>First to ${(g.bestOf+1)/2} maps. Each map goes to 10 points.</p><a class="text-link" href="${link('maps',g.year)}">View the ${g.year} map pack</a>`}
- <h3>${g.result?'Starting drivers':'Team rosters'}</h3><div class="split">${t.map(roster).join('')}</div>`
+ <h3>${g.result?'Starting drivers':'Match lineups'}</h3><div class="split">${t.map(roster).join('')}</div>`
 }
 const cap=s=>s[0].toUpperCase()+s.slice(1)
 const qualification=c=>c.via.map(v=>cap(v.season)+(v.place===1?' champion':' runner-up')).join(' · ')
@@ -164,7 +185,10 @@ function manage(){
 }
 function editor(g){
   const old=g.result
-  const team=(c,i)=>`<fieldset><legend>${c.name}</legend>${c.players.map(p=>`<label><input type="checkbox" name="d${i}" value="${p.id}" ${old?.drivers[i].includes(p.id)?'checked':''}>${p.handle}</label>`).join('')}</fieldset>`
+  const team=(c,i)=>{
+    const pair=startingPair(g,i,state.lineups)
+    return `<fieldset><legend>${c.name}</legend>${!old&&pair.length?'<small>Coach lineup preselected</small>':''}${c.players.map(p=>`<label><input type="checkbox" name="d${i}" value="${p.id}" ${pair.includes(p.id)?'checked':''}>${p.handle}</label>`).join('')}</fieldset>`
+  }
   const entry=i=>{
     const m=old?.maps[i]
     return `<div class="entry"><select aria-label="Map ${i+1}"><option value="">Map ${i+1}</option>${current.maps.map(n=>`<option ${m?.name===n?'selected':''}>${n}</option>`).join('')}</select>${g.teams.map((c,j)=>`<input aria-label="${c.name} map ${i+1}" type="number" min="0" max="10" inputmode="numeric" value="${m?.scores[j]??''}">`).join('')}</div>`
@@ -246,14 +270,16 @@ function render(){
   }
   $('#nav [aria-current]')?.scrollIntoView({inline:'nearest',block:'nearest'})
   window.scrollTo(0,0)
+  const match=page==='matches'&&current.games.find(g=>g.id===detail)
+  if(match)previewMatch(match)
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-game],[data-edit]')
   if(b){
     const g=all.flatMap(o=>o.games).find(g=>g.id===(b.dataset.game||b.dataset.edit))
     if(!g)return
-    if(b.dataset.game)openDialog(gameDetail(g))
-    else if(state.owner&&admin)edit(g)
+    if(b.dataset.game)previewMatch(g)
+    else if(state.owner&&admin)openEditor(g,b)
   }
   if(modal.open&&e.target.closest('a'))modal.close()
 })
@@ -262,13 +288,86 @@ modal.onclick=e=>{
   const r=modal.getBoundingClientRect()
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)modal.close()
 }
+modal.onclose=()=>{
+  if(!modal.open)clearInterval(matchRefresh)
+  if(!modal.open&&page==='matches'&&detail&&location.hash==='#/'+year+'/matches/'+detail){
+    history.replaceState(history.state,'','#/'+year+'/matches')
+    detail=''
+  }
+}
+// Keep an open match current, skip hidden tabs, share
+// overlapping requests, and never replace an open score form.
+let pendingRead,matchRefresh,checkedAt=0
+async function readChampionship(){
+  const r=await fetch('https://trackmania-national-championship.bluishbud128.chatgpt.site/api/public-results',{credentials:'omit',cache:'no-store'})
+  if(!r.ok)throw Error('Failed to load results')
+  return r.json()
+}
+function refreshData(){
+  if(!pendingRead)pendingRead=readChampionship().finally(()=>{pendingRead=null})
+  return pendingRead
+}
+function previewMatch(g){
+  const html=gameDetail(g)
+  openDialog(`<div data-fixture="${g.id}">${html}</div>`)
+  modal.querySelector('[data-fixture]')._shown=html
+  clearInterval(matchRefresh)
+  if(!g.result&&g.year===newest){
+    if(Date.now()-checkedAt>1500)refreshPreview()
+    matchRefresh=setInterval(refreshPreview,30000)
+  }
+}
+async function refreshPreview(){
+  const box=modal.open&&modal.querySelector('[data-fixture]')
+  if(!box||document.hidden||year!==newest)return
+  const id=box.dataset.fixture
+  try{
+    const data=await refreshData()
+    if(!modal.open||!box.isConnected)return
+    const draw=tournament(year,data.results)
+    if(JSON.stringify(data.results)===JSON.stringify(state.results)){
+      state.lineups=data.lineups
+      checkedAt=Date.now()
+    }
+    const match=draw.games.find(g=>g.id===id)
+    if(!match)return
+    if(match.result)clearInterval(matchRefresh)
+    const next=gameDetail(match,data.lineups||{})
+    if(next!==box._shown){
+      box.innerHTML=next
+      box._shown=next
+    }
+  }catch{
+    // Keep the previous preview available when offline.
+  }
+}
+async function openEditor(g,button){
+  if(g.result||Date.now()-checkedAt<=1500)return edit(g)
+  button.disabled=true
+  try{
+    const data=await refreshData()
+    if(!button.isConnected||modal.open)return
+    state=data
+    checkedAt=Date.now()
+    if(!state.owner||state.results[g.id])return render()
+    const fresh=tournament(year,state.results).games.find(m=>m.id===g.id)
+    if(!fresh?.teams.every(Boolean)||fresh.teams.some((t,i)=>t.id!==g.teams[i].id))return render()
+    edit(fresh)
+  }catch{
+    const note=$('#notice')
+    note.textContent='Could not load the latest lineup. Please try again.'
+    note.hidden=false
+    setTimeout(()=>note.hidden=true,3500)
+  }finally{button.disabled=false}
+}
 async function start(){
   try{
-    const r=await fetch('https://trackmania-national-championship.bluishbud128.chatgpt.site/api/public-results',{credentials:'omit',cache:'no-store'})
-    if(!r.ok)throw Error('Failed to load results')
-    state=await r.json()
+    state=await readChampionship()
+    checkedAt=Date.now()
     render()
     window.onhashchange=render
+    window.addEventListener('focus',refreshPreview)
+    document.addEventListener('visibilitychange',refreshPreview)
   }catch(e){
     console.error(e)
     main.innerHTML='<div class="wrap wait">Couldn’t load the championship. <button class="text-link" id="retry">Try again</button></div>'

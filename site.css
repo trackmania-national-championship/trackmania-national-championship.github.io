@@ -176,6 +176,12 @@ dialog h2{margin:6px 0 17px}
 .map-scores tr>:not(:first-child){text-align:center}
 .split .driver{margin-top:11px;font-size:14px}
 .split .team{margin-bottom:16px}
+.match-squad{min-width:0;overflow-wrap:anywhere}
+.pair-title,.pair-rest{font:700 16px/1.25 Barlow,sans-serif;letter-spacing:.055em;text-transform:uppercase}
+.pair-title{color:var(--tone)}
+.pair-rest{border-top:1px solid var(--line);margin-top:15px;padding-top:12px}
+.pair-rest,.pending-pair,.pair-rest~.driver{color:var(--soft)}
+.pair-rest~.driver:hover{color:var(--gold)}
 .manage{padding:22px}
 .primary{background:var(--gold);border-radius:7px;color:#081424;font-weight:700;display:inline-block;padding:10px 16px}
 .primary:not(:disabled):hover{color:#081424;background:#ffe5ad}

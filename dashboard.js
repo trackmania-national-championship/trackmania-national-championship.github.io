@@ -374,8 +374,8 @@ const button=(key,text,css='',value='')=>`<button type="button" class="${css}" d
 const empty=text=>`<p class="placeholder">${text}</p>`
 const errorLine='<p role="alert"></p>'
 let me,clubs=[],accounts=[],page='',preview=null,target='',season='',generation=0,busy=false,timer,prevStats,chosenDriver=''
-async function signedRosters(){
- const entries=await Promise.all(['west','east'].map(async side=>{
+async function signedRosters(regions=['west','east']){
+ const entries=await Promise.all(regions.map(async side=>{
    try{
      const url=new URL('/ata-roster.json',edits[side])
      const res=await fetch(url,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(9000)})
@@ -386,13 +386,16 @@ async function signedRosters(){
  return Object.fromEntries(entries)
 }
 async function api(path,data){
- if(['coverage','directory','favorite','report'].includes(path)||(['request','join','assign'].includes(path)&&['driver','coach'].includes(data?.role))){
+ if(path==='office'&&data.side==='national'&&['lineups','lineup'].includes(data.action)){
+   data={...data,snapshots:await signedRosters([data.data.region])}
+ }else if(['coverage','directory','favorite','report'].includes(path)||(['request','join','assign'].includes(path)&&['driver','coach'].includes(data?.role))){
    data={...data,snapshots:await signedRosters()}
  }
  return ataAccess.call(path,data)
 }
 async function office(side,action,data={}){
- if(preview&&!(action==='lineups'&&preview.role==='coach'&&preview.side===side&&preview.team===data.team))throw Error('Exit preview to make changes.')
+ const region=side==='national'?data.region:side
+ if(preview&&!(action==='lineups'&&preview.role==='coach'&&preview.side===region&&preview.team===data.team))throw Error('Exit preview to make changes.')
  const res=await api('office',{side,action,data})
  if(side==='national')return res
  const response=await fetch(new URL('/ata-office',edits[side]),{
@@ -686,15 +689,18 @@ function rosterPanel(s){
 }
 // A lineup belongs to the current league schedule, independent of the
 // historical statistics filter. Load it only when a coach opens the panel.
-function setupLineups(panel,who,ticket){
+function setupLineups(panel,who,ticket,national=false){
  const content=panel.querySelector('.lu-content'), team=who.team
+ const request=(action,fields={})=>national?
+   office('national',action,{team,region:who.side,...fields}):
+   office(who.side,action,{team,...fields})
  const zone=who.side==='west'?'America/Los_Angeles':'America/New_York'
  const stamp=(ms,full=false)=>new Date(ms).toLocaleString('en-US',{
    timeZone:zone,month:'short',day:'numeric',...(full?{hour:'numeric',minute:'2-digit',timeZoneName:'short'}:{weekday:'short'})
  })
- const locked=m=>m.played||m.locked||Date.now()>=m.lockAt
+ const locked=m=>m.played||m.locked||(m.lockAt!=null&&Date.now()>=m.lockAt)
  const status=m=>m.played?'Played':locked(m)?'Locked':m.stale?'Needs update':m.starters.length===2?'Saved':'Open'
- const label=m=>[m.label,stamp(m.lockAt),'vs '+m.opponent,status(m)].filter(Boolean).join(' · ')
+ const label=m=>[m.label,stamp(national?m.date+'T12:00:00Z':m.lockAt),'vs '+m.opponent,status(m)].filter(Boolean).join(' · ')
  const find=s=>content.querySelector(s)
  const valid=()=>ticket===generation
  let loaded=false,saving=false,lockTimer
@@ -704,7 +710,7 @@ function setupLineups(panel,who,ticket){
    clearTimeout(lockTimer)
    content.innerHTML='<p role="status">Loading matches…</p>'
    try{
-     const data=await office(who.side,'lineups',{team})
+     const data=await request('lineups')
      if(valid())draw(data,id)
    }catch(err){
      if(!valid())return
@@ -721,7 +727,9 @@ function setupLineups(panel,who,ticket){
    const {fixtures,drivers}=data
    const m=fixtures.find(f=>f.id===id)||fixtures.find(f=>!locked(f))||fixtures.at(-1)
    if(!m){
-     content.innerHTML='<p>No matches are scheduled for this team.</p>'
+     content.innerHTML=national?
+       `<p>${data.qualified?'You can choose starters once your matchup is confirmed.':'This team did not qualify for '+e(data.season)+'.'}</p>`:
+       '<p>No matches are scheduled for this team.</p>'
      return
    }
    const closed=locked(m), readOnly=closed||!!preview
@@ -739,8 +747,11 @@ function setupLineups(panel,who,ticket){
    content.innerHTML=`
     <div class="lu-picker">
       ${select('lineup-fixture',e(data.season)+' match',fixtures.map(f=>option(f.id,label(f),m.id)).join(''))}
-      <small>${closed?'Locked':'Locks'} ${e(stamp(m.lockAt,true))}</small>
+      ${national?`<a class="button compact" href="/#/${encodeURIComponent(data.year)}/matches/${encodeURIComponent(m.id)}" target="_blank" rel="noopener">View match</a>`:
+        `<small>${closed?'Locked':'Locks'} ${e(stamp(m.lockAt,true))}</small>`}
     </div>
+    ${national&&data.nextPending?'<p>You can choose starters for the next round once both teams qualify.</p>':''}
+    ${national&&!readOnly?'<p>Saving posts your starters to the match page. You can change them until the result is recorded.</p>':''}
     ${m.stale?`<p class="bad">${closed?'The roster changed after submission. See the submitted pair below.':'The roster changed. Choose a new starting pair.'}</p>`:''}
     ${readOnly?`<p>${saved.length===2?'Starting pair · '+e(saved.join(' + ')):m.stale?'No current pair.':'No lineup submitted.'}</p>
       ${preview?'<p>Lineups are read-only in preview.</p>':''}`:
@@ -759,7 +770,7 @@ function setupLineups(panel,who,ticket){
    let dirty=false
    picker.onchange=()=>{
      if(saving||dirty&&!confirm('Discard your unsaved lineup changes?')){picker.value=m.id;return}
-     draw(data,Number(picker.value))
+     draw(data,national?picker.value:Number(picker.value))
      find('select')?.focus({preventScroll:true})
    }
    if(closed)return
@@ -768,7 +779,7 @@ function setupLineups(panel,who,ticket){
      if(locked(m)){if(!saving)draw(data,m.id);return}
      lockTimer=setTimeout(checkDeadline,Math.min(m.lockAt-Date.now()+50,60000))
    }
-   checkDeadline()
+   if(m.lockAt!=null)checkDeadline()
    if(readOnly||blocked)return
    const save=find('[data-lu-save]'),reload=find('[data-lu-reload]'),field=find('fieldset')
    const inputs=Array.from(field.querySelectorAll('input'))
@@ -796,7 +807,7 @@ function setupLineups(panel,who,ticket){
      save.textContent='Saving…'
      find('[role=alert]').textContent=''
      try{
-       const result=await office(who.side,'lineup',{team,fixture:m.id,opponentId:m.opponentId,version:m.version,starters:pair})
+       const result=await request('lineup',{fixture:m.id,opponentId:m.opponentId,version:m.version,starters:pair})
        if(!valid())return
        saving=false
        draw(result,m.id)
@@ -821,7 +832,7 @@ function statsCards(s,role,withLineups=false){
  const coach=role==='coach'
  return metrics([[coach?'Team matches':'Starts',s.starts],['Match record',count(s.wins,s.losses)],['Map record',count(s.mapWins,s.mapLosses)],['Map win rate',rate(s.mapWins,s.mapLosses)]])+
  (withLineups?`<details class="card coach-lineups">
-   <summary><div><h2>Match lineups</h2><p>Choose two starters for each upcoming match and review past submissions.</p></div>
+   <summary><div><h2>Match lineups</h2><p>${target==='national'?'Choose two starters from your Fall roster for each championship match.':'Choose two starters for each upcoming match and review past submissions.'}</p></div>
    <span class="button compact"><span>${preview?'View':'Manage'} lineups</span><span>Close</span></span></summary>
    <div class="lu-content"></div>
  </details>`:'')+
@@ -853,18 +864,20 @@ async function report(ticket){
  season=selection
  const title=staff?'Competition report':s.name===(who.side+'-'+(who.role==='driver'?who.person:who.team))?accountTitle(who):s.name
  const header=`<div class="between"><div><h2>${e(title)}</h2><p>${staff?'Read-only results across all three competitions.':who.role==='coach'?'Team totals include every match in the selected period.':'Team results from recorded starting lineups.'}</p></div>
- <div class="row">${opts}${select('season',target==='national'?'Edition':'Season',(staff?'':option('','All seasons',season))+seasons.map(y=>option(y.slug,y.label,season)).join(''))}</div></div>`
+ <div class="row">${opts}${select('season',target==='national'?'Edition':'Season',(staff?'':option('',target==='national'?'All editions':'All seasons',season))+seasons.map(y=>option(y.slug,y.label,season)).join(''))}</div></div>`
  if(who.role!=='coach'){
    prevStats=s
    host.innerHTML=header+statsCards(s,who.role)
    return
  }
  const club=lookup(who.side,who.team),national=target==='national'
- const roster=s.roster?.some(p=>p.captain)?s.roster:(club?.drivers||[]).map(p=>national?{...p,id:who.side+'-'+p.id}:p)
+ // The championship uses the qualifying Fall squad, even after a transfer.
+ const roster=national?(s.roster||[]):s.roster?.some(p=>p.captain)?s.roster:(club?.drivers||[])
  if(!national&&club)club.drivers=roster
  // A deliberately selected past season opens the corresponding roster.
- let history=!!selection&&(national||selection!==seasons[0].slug)
- const withLineups=!national&&site!=='national'&&(!selection||selection===seasons[0]?.slug)
+ const current=!selection||selection===seasons[0]?.slug
+ let history=!current
+ const withLineups=current&&(national||site!=='national')
  let panel
  function draw(){
    chosenDriver=''
@@ -873,7 +886,7 @@ async function report(ticket){
    const slot=host.querySelector('.coach-lineups')
    if(slot){
      if(panel)slot.replaceWith(panel)
-     else{panel=slot;setupLineups(panel,who,ticket)}
+     else{panel=slot;setupLineups(panel,who,ticket,national)}
    }
    const toggle=host.querySelector('#roster-toggle')
    toggle.onclick=()=>{history=!history;draw();host.querySelector('#roster-toggle').focus({preventScroll:true})}
